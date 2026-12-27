@@ -542,4 +542,40 @@ T['Visit close replace']['double visit then close restores origin'] = function()
   helper.expect.equality(n.lua_get(count_fyler_bufs_lua), 0)
 end
 
+-- Regression for issue-372: selecting a file from a floating finder whose
+-- origin window is 'winfixbuf' must not fail with E1513.
+T['Select from winfixbuf origin'] = helper.new_set()
+
+T['Select from winfixbuf origin']['opens file in a new split'] = function()
+  local tmpdir = helper.get_tmpdir('data', { 'a-file', 'b-file' })
+  local a_file = helper.joinpath(tmpdir, 'a-file')
+  local b_file = helper.joinpath(tmpdir, 'b-file')
+  n.fwd_lua('require("fyler").setup')({ kind = 'floating' })
+  n.fwd_lua('vim.cmd.edit')(a_file)
+  n.cmd('setlocal winfixbuf')
+  local origin_win = n.lua_get('vim.api.nvim_get_current_win()')
+
+  n.fwd_lua('require("fyler").open')({ root_path = tmpdir })
+  vim.uv.sleep(100)
+
+  n.lua([[
+    (function()
+      local win = require('fyler.finder').instance_get_or_nil().win_id
+      local buf = vim.api.nvim_win_get_buf(win)
+      vim.api.nvim_set_current_win(win)
+      for i, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
+        if line:find('b-file', 1, true) then vim.api.nvim_win_set_cursor(win, { i, 0 }); break end
+      end
+    end)()
+  ]])
+  n.type_keys('<CR>')
+  vim.uv.sleep(100)
+
+  helper.expect.equality(n.lua_get('#vim.api.nvim_list_wins()'), 2)
+  helper.expect.equality(n.lua_get('vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(...))', { origin_win }), a_file)
+  helper.expect.equality(n.lua_get('vim.api.nvim_get_option_value("winfixbuf", { win = ... })', { origin_win }), true)
+  helper.expect.equality(n.lua_get('vim.api.nvim_buf_get_name(vim.api.nvim_get_current_buf())'), b_file)
+  helper.expect.equality(n.lua_get([[vim.fn.execute('messages')]]):find('E1513') ~= nil, false)
+end
+
 return T

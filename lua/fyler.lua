@@ -165,7 +165,32 @@ H.setup_autocmds = function()
       vim.schedule(function()
         if vim.api.nvim_get_current_buf() ~= ev.buf or vim.wo.diff then return end
 
-        vim.api.nvim_buf_delete(0, { force = true })
+        local origin_win_id = vim.api.nvim_get_current_win()
+        local dir_buf_id = ev.buf
+
+        -- NOTE: `nvim_buf_delete` closes windows displaying the buffer, so
+        -- first switch every such window to its alternate buffer (or a
+        -- scratch), mirroring `Finder:close()` for the `replace` kind.
+        -- Deleting afterwards cannot close (or move focus away from) the
+        -- window the directory was edited in.
+        for _, win_id in ipairs(vim.fn.win_findbuf(dir_buf_id)) do
+          local alt_buf_id = vim.api.nvim_win_call(win_id, function() return vim.fn.bufnr('#') end)
+          if
+            not (
+              util.buffer_is_valid(alt_buf_id)
+              and alt_buf_id ~= dir_buf_id
+              and vim.bo[alt_buf_id].filetype ~= 'fyler_finder'
+              and vim.fn.isdirectory(vim.api.nvim_buf_get_name(alt_buf_id)) == 0
+            )
+          then
+            alt_buf_id = vim.api.nvim_create_buf(false, true)
+            vim.bo[alt_buf_id].bufhidden = 'wipe'
+          end
+          vim.api.nvim_win_set_buf(win_id, alt_buf_id)
+        end
+
+        pcall(vim.api.nvim_buf_delete, dir_buf_id, { force = true })
+        if util.window_is_valid(origin_win_id) then vim.api.nvim_set_current_win(origin_win_id) end
         Fyler.open({ root_path = buf_name })
       end)
     end, 'Track directory edit')
