@@ -1101,7 +1101,12 @@ function Finder:select(args)
     if should_close then self:close() end
 
     if not pick_succeeded then
-      local should_goto_suitable_window = not (should_close or self.opts.kind == 'replace')
+      -- NOTE: Closing may restore focus to a 'winfixbuf' window (e.g. the
+      -- floating origin window), which cannot switch to the target buffer
+      -- (E1513) unless it already displays it. Relocate in that case too;
+      -- `window_goto_suitable` excludes such windows (or creates a split).
+      local unsuitable_current = vim.wo.winfixbuf and vim.api.nvim_get_current_buf() ~= vim.fn.bufnr(os_path)
+      local should_goto_suitable_window = unsuitable_current or not (should_close or self.opts.kind == 'replace')
       if should_goto_suitable_window then M.window_goto_suitable(self, os_path) end
     end
 
@@ -1283,6 +1288,8 @@ end
 ---@param instance fyler.Finder
 ---@param path string
 M.window_goto_suitable = function(instance, path)
+  local target_bufnr = vim.fn.bufnr(path)
+
   local is_popup = function(winid)
     local win_config = vim.api.nvim_win_get_config(winid)
     return win_config and (#win_config.relative > 0 or win_config.external)
@@ -1293,11 +1300,16 @@ M.window_goto_suitable = function(instance, path)
 
     local bufnr = vim.api.nvim_win_get_buf(winid)
 
-    return not (vim.bo[bufnr].filetype == 'fyler_finder')
+    if vim.bo[bufnr].filetype == 'fyler_finder' then return false end
+
+    -- NOTE: A 'winfixbuf' window cannot switch to a different buffer
+    -- (E1513), but focusing it is fine when it already displays the target.
+    if vim.wo[winid].winfixbuf and bufnr ~= target_bufnr then return false end
+
+    return true
   end
 
-  local bufnr = vim.fn.bufnr(path)
-  local target_win = util.buffer_is_valid(bufnr) and vim.fn.win_findbuf(bufnr)[1] or nil
+  local target_win = util.buffer_is_valid(target_bufnr) and vim.fn.win_findbuf(target_bufnr)[1] or nil
   if target_win and is_suitable(target_win) then
     vim.api.nvim_set_current_win(target_win)
     return
