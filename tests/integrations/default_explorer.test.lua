@@ -52,6 +52,7 @@ T['Default explorer']['is opened on directory edit'] = function()
   local tmpdir = helper.get_tmpdir('data', { 'a-file' })
   n.fwd_lua('require("fyler").setup')({})
   n.cmd('edit ' .. tmpdir)
+  vim.uv.sleep(100)
   eq(is_finder_active(), true)
 end
 
@@ -59,8 +60,18 @@ T['Default explorer']['is opened only for the current buffer'] = function()
   local tmpdir = helper.get_tmpdir('data', { 'a-file' })
   n.fwd_lua('require("fyler").setup')({})
   n.lua(('vim.cmd("edit %s"); vim.cmd("enew")'):format(tmpdir))
+  vim.uv.sleep(100)
   eq(is_finder_active(), false)
   n.cmd('bprev')
+  -- NOTE: On 0.13+ the builtin `dir` browser reclaims the buffer
+  -- synchronously (filetype=directory) and fyler's FileType takeover runs
+  -- on the next schedule tick; poll for it instead of a fixed sleep
+  -- (parent-side sleep does not pump the child's event loop).
+  local waited = 0
+  while not is_finder_active() and waited < 2000 do
+    vim.uv.sleep(20)
+    waited = waited + 20
+  end
   eq(is_finder_active(), true)
 end
 
