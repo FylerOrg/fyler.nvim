@@ -578,4 +578,36 @@ T['Select from winfixbuf origin']['opens file in a new split'] = function()
   helper.expect.equality(n.lua_get([[vim.fn.execute('messages')]]):find('E1513') ~= nil, false)
 end
 
+-- Regression for issue-379: mapping descriptions from the configuration
+-- were not passed to `vim.keymap.set`, so buffer-local keymaps had no desc.
+T['keymaps carry their configured descriptions'] = function()
+  local tmpdir = helper.get_tmpdir('data', { 'a-file' })
+  n.fwd_lua('require("fyler").setup')({
+    mappings = {
+      n = {
+        ['x'] = { action = 'close', desc = 'Custom close' },
+        ['y'] = { action = 'close', desc = 'Mapping desc', opts = { desc = 'Opts desc' } },
+      },
+    },
+  })
+  n.fwd_lua('require("fyler").open')({ kind = 'replace', root_path = tmpdir })
+  vim.uv.sleep(50)
+
+  local descs = n.lua_get([[
+    (function()
+      local result = {}
+      for _, mapping in ipairs(vim.api.nvim_buf_get_keymap(0, 'n')) do
+        result[mapping.lhs] = mapping.desc
+      end
+      return result
+    end)()
+  ]])
+
+  helper.expect.equality(descs['q'], 'Close finder')
+  helper.expect.equality(descs['-'], 'Go to parent directory')
+  helper.expect.equality(descs['<CR>'], 'Select entry under cursor')
+  helper.expect.equality(descs['x'], 'Custom close')
+  helper.expect.equality(descs['y'], 'Opts desc')
+end
+
 return T

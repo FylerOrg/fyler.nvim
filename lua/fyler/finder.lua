@@ -936,7 +936,7 @@ function Finder:open()
       if type(mapping) == 'table' and not mapping.disabled then
         local opts = vim.tbl_deep_extend(
           'force',
-          { noremap = true, nowait = true, silent = true },
+          { desc = mapping.desc, noremap = true, nowait = true, silent = true },
           mapping.opts or {},
           { buffer = self.buf_id }
         )

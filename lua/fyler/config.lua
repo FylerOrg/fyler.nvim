@@ -277,6 +277,7 @@ local default_config = {
           ['<CR>'] = {
             action = 'select',
             args = { close = true, pick = false },
+            desc = 'Select entry under cursor',
           },
         },
       },
@@ -292,6 +293,7 @@ local default_config = {
           ['<CR>'] = {
             action = 'select',
             args = { close = true, pick = false },
+            desc = 'Select entry under cursor',
           },
         },
       },
