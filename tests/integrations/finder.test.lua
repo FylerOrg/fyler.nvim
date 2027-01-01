@@ -352,7 +352,19 @@ T['Finder with kind']['can handle swap in file system manipulation'] = function(
   n.fwd_lua('require("fyler").open')({ kind = kind, root_path = tmpdir })
   vim.uv.sleep(10)
   n.type_keys({ '0', 'rb', 'j', 'ra', ':w<CR>' })
-  vim.uv.sleep(10)
+  -- NOTE: The confirmation UI opens on a scheduled tick; wait for it
+  -- instead of a fixed sleep (parent-side sleep does not pump the
+  -- child's event loop, so this used to flake under load).
+  local waited = 0
+  while
+    not vim.tbl_contains({
+      'Move│a-file->a-file.fyler_tmp\\nMove│b-file->a-file\\nMove│a-file.fyler_tmp->b-file',
+      'Move│b-file->b-file.fyler_tmp\\nMove│a-file->b-file\\nMove│b-file.fyler_tmp->a-file',
+    }, (table.concat(n.api.nvim_buf_get_lines(0, 0, -1, false), '\\n'):gsub('%s*', ''))) and waited < 2000
+  do
+    vim.uv.sleep(20)
+    waited = waited + 20
+  end
   helper.expect.equality(
     vim.tbl_contains({
       'Move│a-file->a-file.fyler_tmp\\nMove│b-file->a-file\\nMove│a-file.fyler_tmp->b-file',

@@ -149,14 +149,90 @@ H.setup_autocmds = function()
   end, 'Redirect file open to suitable window')
 
   if config.use_as_default_explorer then
+    -- NOTE: Builtin directory browsing moved from netrw's `FileExplorer`
+    -- augroup (<= 0.12) to the `nvim.dir` augroup (>= 0.13, where netrw is
+    -- an opt-in pack). Clearing both makes fyler the directory browser on
+    -- either version; every call is a no-op when the group does not exist.
+    -- The immediate clear covers post-startup setup (e.g. tests), the
+    -- one-shot VimEnter clear covers setup that runs before the builtin
+    -- plugins load.
     vim.cmd('silent! autocmd! FileExplorer *')
     vim.cmd('autocmd VimEnter * ++once silent! autocmd! FileExplorer *')
+    local disable_dir = function() pcall(vim.api.nvim_del_augroup_by_name, 'nvim.dir') end
+    disable_dir()
+    vim.api.nvim_create_autocmd('VimEnter', {
+      pattern = '*',
+      callback = disable_dir,
+      desc = 'Disable builtin directory browser',
+    })
+
+    -- NOTE: On 0.13+ the builtin `dir` browser still claims a directory
+    -- buffer synchronously in its BufEnter handler (setting
+    -- `filetype=directory`) before any scheduled callback can run. The
+    -- documented replacement hook is `FileType directory`: take over
+    -- there instead. On older versions nothing sets that filetype, so
+    -- this stays inert and the BufEnter hijack below does the work.
+    vim.api.nvim_create_autocmd('FileType', {
+      group = gr,
+      pattern = 'directory',
+      callback = function(ev)
+        if vim.wo.diff then return end
+
+        local buf_name = vim.api.nvim_buf_get_name(ev.buf)
+        if vim.fn.isdirectory(buf_name) == 0 then return end
+
+        vim.schedule(function()
+          if not util.buffer_is_valid(ev.buf) then return end
+
+          local origin_win_id = vim.api.nvim_get_current_win()
+          local wins = vim.fn.win_findbuf(ev.buf)
+          if #wins == 0 then return end
+
+          for _, win_id in ipairs(wins) do
+            local is_origin = win_id == origin_win_id
+            if is_origin then vim.api.nvim_set_current_win(win_id) end
+            local alt_buf_id = vim.fn.bufnr('#')
+            if
+              not (
+                util.buffer_is_valid(alt_buf_id)
+                and alt_buf_id ~= ev.buf
+                and vim.bo[alt_buf_id].filetype ~= 'fyler_finder'
+                and vim.bo[alt_buf_id].filetype ~= 'directory'
+                and vim.fn.isdirectory(vim.api.nvim_buf_get_name(alt_buf_id)) == 0
+              )
+            then
+              alt_buf_id = vim.api.nvim_create_buf(false, true)
+              vim.bo[alt_buf_id].bufhidden = 'wipe'
+            end
+            vim.api.nvim_win_set_buf(win_id, alt_buf_id)
+          end
+
+          pcall(vim.api.nvim_buf_delete, ev.buf, { force = true })
+          if util.window_is_valid(origin_win_id) then vim.api.nvim_set_current_win(origin_win_id) end
+          Fyler.open({ root_path = buf_name })
+        end)
+      end,
+      desc = 'Track directory filetype',
+    })
 
     -- TODO: supports all schemes
     -- Hijack directory buffers similar to |netrw|.
     au('BufEnter', '*', function(ev)
       -- Open explorer only on intentional directory edit (not in a script)
       if vim.api.nvim_get_current_buf() ~= ev.buf or vim.wo.diff then return end
+
+      -- NOTE: Leave buffers claimed by netrw (`filetype=netrw`) alone. On
+      -- 0.13+ core filetype detection also tags directory buffers
+      -- (`filetype=directory`) even with the builtin browser disabled,
+      -- and that filetype is sticky: re-entering such a buffer (e.g.
+      -- `:bprev`) fires no new FileType event for the hook above to take
+      -- over in. Handle it from here instead, unless a live builtin
+      -- listing owns the buffer (`nvim_dir` state / `nowrite` buftype).
+      local filetype = vim.bo.filetype
+      if filetype == 'netrw' then return end
+      if filetype == 'directory' and (vim.b[ev.buf].nvim_dir ~= nil or vim.bo[ev.buf].buftype == 'nowrite') then
+        return
+      end
 
       local buf_name = vim.api.nvim_buf_get_name(0)
       if vim.fn.isdirectory(buf_name) == 0 then return end
